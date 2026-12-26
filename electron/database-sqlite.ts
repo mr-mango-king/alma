@@ -9404,11 +9404,26 @@ export class DatabaseService {
         return result.length;
     }
 
-    /** The project's threads as its row counts them: not a bot room's hidden ones (bot-lane.ts). */
+    /**
+     * The project's API-visible threads: its own and every worktree's, but not
+     * a bot room's hidden ones (bot-lane.ts). The sidebar walks a thread's
+     * workspace up to its project; this keeps workspace threadCount in step.
+     */
     getShownThreadCountByWorkspaceId(workspaceId: string): number {
         if (!this.sqlite) throw new Error('Database not initialized');
         const row = this.sqlite
-            .prepare(`SELECT count(*) AS n FROM chat_threads WHERE workspace_id = ? AND ${notBotLaneSql()}`)
+            .prepare(
+                `WITH RECURSIVE project_tree(id, path) AS (
+                    SELECT ?1, ',' || ?1 || ',' FROM workspaces WHERE id = ?1
+                    UNION ALL
+                    SELECT w.id, project_tree.path || w.id || ','
+                    FROM workspaces w JOIN project_tree ON w.parent_workspace_id = project_tree.id
+                    WHERE instr(project_tree.path, ',' || w.id || ',') = 0
+                )
+                SELECT count(*) AS n
+                FROM chat_threads t JOIN project_tree ON t.workspace_id = project_tree.id
+                WHERE ${notBotLaneSql('t.')}`
+            )
             .get(workspaceId) as { n: number };
         return row.n;
     }

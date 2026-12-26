@@ -378,12 +378,26 @@ func threadCount(ctx context.Context, q querier, id string) (int64, error) {
 	return n, err
 }
 
-// shownThreadCount is threadCount without the bot rooms' hidden lanes, for
-// the number a client shows; what a delete or a move must not lose counts
-// them all.
-func shownThreadCount(ctx context.Context, q querier, id string) (int64, error) {
+// projectThreadCountSQL counts a project and every worktree descended from
+// it. path accumulates visited ids, so a corrupt parent chain cannot recurse
+// forever. botlane.NotLane keeps the same rows out as the thread list.
+var projectThreadCountSQL = `WITH RECURSIVE project_tree(id, path) AS (
+    SELECT ?1, ',' || ?1 || ',' FROM workspaces WHERE id = ?1
+    UNION ALL
+    SELECT w.id, pt.path || w.id || ','
+    FROM workspaces w JOIN project_tree pt ON w.parent_workspace_id = pt.id
+    WHERE instr(pt.path, ',' || w.id || ',') = 0
+)
+SELECT count(*) FROM chat_threads t JOIN project_tree pt ON t.workspace_id = pt.id
+WHERE ` + botlane.NotLane("t.")
+
+// shownProjectThreadCount is the API's project threadCount: the project's
+// listed threads plus its worktrees'. The sidebar itself walks thread
+// workspace ids up to the project, so this keeps every client reading
+// workspace threadCount in step with it.
+func shownProjectThreadCount(ctx context.Context, q querier, id string) (int64, error) {
 	var n int64
-	err := q.QueryRowContext(ctx, `SELECT count(*) FROM chat_threads WHERE workspace_id = ? AND `+botlane.NotLane(""), id).Scan(&n)
+	err := q.QueryRowContext(ctx, projectThreadCountSQL, id).Scan(&n)
 	return n, err
 }
 
@@ -583,7 +597,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ []byte, _ bool)
 	}
 	out := make([]any, 0, len(list))
 	for _, ws := range list {
-		n, err := shownThreadCount(ctx, db, ws.ID())
+		n, err := shownProjectThreadCount(ctx, db, ws.ID())
 		if err != nil {
 			return err
 		}
@@ -605,7 +619,7 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, _ []byte, _ bool) 
 	if err != nil || ws == nil {
 		return err
 	}
-	n, err := shownThreadCount(r.Context(), db, ws.ID())
+	n, err := shownProjectThreadCount(r.Context(), db, ws.ID())
 	if err != nil {
 		return err
 	}
