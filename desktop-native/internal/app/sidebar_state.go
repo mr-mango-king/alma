@@ -302,8 +302,16 @@ func (a *App) sbVisible() []int {
 			continue
 		}
 		if t.ID == a.sb.pers.id && t.ID != "" && !k.po {
-			a.sb.pers.ti = i // the card on top shows it (sidebar_personal.go)
-			continue
+			// The card stands in for her main conversation only while it
+			// sits in the default workspace (no project of its own). Filed
+			// under a real project — its worktree included — it is a row
+			// like any other: the project's group must not read empty
+			// while its only chat hides behind the card (which the project
+			// sidebar does not draw).
+			if a.sbPersCardRows(t) {
+				a.sb.pers.ti = i // the card on top shows it (sidebar_personal.go)
+				continue
+			}
 		}
 		if a.sbBotCardThread(t.ID) {
 			continue // listed under Bots / Rooms above the chat list
@@ -319,6 +327,21 @@ func (a *App) sbVisible() []int {
 		a.sb.visKey.g = a.sb.mo.gver
 	}
 	return out
+}
+
+// sbPersCardRows reports whether the sidebar card may stand in for t: only
+// a chat with no project, or the default workspace's. A chat under a real
+// project (a worktree's root included) stays a row: the project's group
+// must not read empty while its only chat hides behind the card.
+func (a *App) sbPersCardRows(t *api.Thread) bool {
+	if t.WorkspaceID == nil || *t.WorkspaceID == "" {
+		return true
+	}
+	ws := a.sbWorkspace(a.ux39Root(*t.WorkspaceID))
+	if ws == nil {
+		return true
+	}
+	return ws.IsDefault
 }
 
 // sbFrame runs once a frame before the sidebar builds: the settings it
